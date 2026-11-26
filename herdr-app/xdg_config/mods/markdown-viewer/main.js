@@ -9,7 +9,7 @@
 //   Source/Preview, links to other .md files followed in place (Back), web links in the
 //   browser.
 import { View, div, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Editor, EditorState, TextView } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Editor, EditorState, TextView, ScrollHandle } from "gpui-base";
 import { focused, panes, hc, exec, run, theme, settings, props, closeOverlay, home, appHome, readTextFile, watchFolder, nextCommand, window } from "herdr";
 import * as fs from "fs/promises";
 import { mentions, existing } from "./paths.js";
@@ -164,11 +164,22 @@ class Viewer {
     this.source = localStorage.getItem("source") === "1"; this.editor = null; this.gen = 0;
     this.size = clamp(Number(localStorage.getItem("size")) || SIZE.base, SIZE);
     this.spacing = clamp(Number(localStorage.getItem("spacing")) || SPACING.base, SPACING);
-    this.parts = []; this.pictures = {};
+    this.parts = []; this.pictures = {}; this.held = 0;
     pruneOld();
     this.load(cx);
     this.listen(cx);
     cx.timer.every(on ? 3000 : 15000, (cx) => this.reload(cx)); // a remote file can't be watched; a local one is, this is the backstop
+    cx.timer.every(500, (cx) => this.holdHeight(cx));
+  }
+
+  // A hidden pane (another tab shown) isn't drawn, so its TextViews lose their parsed Markdown and
+  // parse again when it's back. Meanwhile the preview is no taller than the window and the scroll
+  // snaps to the top. Holding the content at the height it last reached keeps the place; the hold
+  // lets go whenever the height can really change: new text, width, text size or spacing.
+  holdHeight(cx) {
+    if (this.source || !this.scroll) return;
+    const height = this.scroll.content_size().height;
+    if (height > this.held) { this.held = height; cx.notify(); }
   }
 
   // open.sh (the Markdown Router on macOS, while Herdr is in front) asks a viewer that's showing to
@@ -198,7 +209,10 @@ class Viewer {
   load(cx) {
     const gen = ++this.gen, file = this.file;
     this.text = null; this.error = null; this.editor?.release(); this.editor = null;
-    this.parts.forEach((p) => p.code?.editor?.release()); this.parts = [];
+    this.parts.forEach((p) => p.code?.editor?.release()); this.parts = []; this.held = 0;
+    // The preview's place, owned here so it outlasts the pane being hidden (another tab shown);
+    // a new file starts at its top.
+    this.scroll?.release(); this.scroll = ScrollHandle.new();
     cx.spawn(async (cx) => {
       try {
         const text = await readTextFile(file, { on: this.on });
@@ -212,7 +226,7 @@ class Viewer {
   }
 
   set(text, cx) {
-    this.text = text;
+    this.text = text; this.held = 0;
     const before = this.parts;
     this.parts = blocks(body(text), this.file);
     this.keepOrMakeCode(before);
@@ -246,7 +260,7 @@ class Viewer {
   resize(size, cx) {
     size = clamp(size, SIZE);
     if (size === this.size) return;
-    this.size = size;
+    this.size = size; this.held = 0;
     try { localStorage.setItem("size", String(size)); } catch {}
     for (const { code } of this.parts) if (code) { code.editor?.release(); code.editor = this.makeCode(code); }
     if (this.editor) { this.editor.release(); this.editor = this.makeEditor(this.text); }
@@ -257,7 +271,7 @@ class Viewer {
   respace(spacing, cx) {
     spacing = clamp(spacing, SPACING);
     if (spacing === this.spacing) return;
-    this.spacing = spacing;
+    this.spacing = spacing; this.held = 0;
     try { localStorage.setItem("spacing", String(spacing)); } catch {}
     cx.notify();
   }
@@ -403,8 +417,8 @@ class Viewer {
       : this.text === null ? div().p(20).text_color(t.dim).child("Loading…")
       : this.source
         ? div().flex_1().min_h(0).p(6).when(Boolean(this.editor), (e) => e.child(Editor.new(this.editor).size_full()))
-        : div().id("md-scroll").flex_1().min_h(0).overflow_y_scrollbar()
-            .child(h_flex().w_full().justify_center()
+        : div().id("md-scroll").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+            .child(h_flex().w_full().min_h(this.held).justify_center()
               .child(v_flex().flex_1().min_w(0).max_w(COLUMN).overflow_hidden().px(COLUMN_PAD).py(24)
                 .font_family(BODY_FONT()).font_weight(400).text_size(this.size).line_height(`${Math.round(this.size * this.spacing / 10)}px`)
                 .child(this.parts.length
@@ -415,7 +429,7 @@ class Viewer {
                     : TextView.markdown(`md-${this.gen}-${n}`, part.text).selectable(true).on_link_click((url, cx) => this.link(url, cx))))
                   : div().text_color(t.dim).child("This file is empty."))));
     return v_flex().id("md-viewer").size_full().min_h(0).bg(t.background).text_color(t.foreground)
-      .on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; cx.notify(); } })
+      .on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; this.held = 0; cx.notify(); } })
       .child(h_flex().h(40).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border)
         .when(this.history.length > 0, (e) => e.child(button("md-back", "back", "Back", false, (_e, cx) => this.back(cx))))
         .child(drawIcon("file").size(14).flex_none().text_color(t.accent))

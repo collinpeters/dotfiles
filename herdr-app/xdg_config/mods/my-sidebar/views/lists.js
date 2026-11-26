@@ -1,12 +1,12 @@
-// Spaces and agents in one block. Combined (the default): tabs for Spaces, with
-// the shown space's tabs and agents under it (other spaces fold to one row with their
-// agents' status at the right), and Agents. With `combined: false` in the settings: the
-// two lists one above the other, as two blocks of this mod would draw them.
+// Spaces and agents in one block. Combined (the default): tabs for Spaces, each space one
+// row with its agents' status at the right, and Agents. With
+// `combined: false` in the settings: the two lists one above the other, as two blocks of
+// this mod would draw them.
 import { v_flex, h_flex } from "gpui-base";
-import { agents, focused, theme, setAgentOrder } from "herdr";
+import { agents, panes, theme, setAgentOrder } from "herdr";
 import { Spaces } from "./spaces.js";
 import { Agents } from "./agents.js";
-import { TEXT, Badge, Rail } from "./ui.js";
+import { TEXT, Badge } from "./ui.js";
 
 const TABS = ["spaces", "agents"];
 
@@ -36,8 +36,7 @@ export class Lists {
       .bg(t.chrome)
       .text_size(TEXT.body)
       .on_size_change((size, cx) => this.spaces.resized(size, cx));
-    this.spaces.under = null;
-    this.spaces.quiet = null;
+    this.spaces.rails = false;
     this.spaces.above = null;
     this.spaces.tail = null;
     // The rail has no room for tabs: both lists, as numbers.
@@ -56,9 +55,8 @@ export class Lists {
     root.child(this.tabBar(t, view));
     if (this.tab !== "spaces") return root.child(this.agents.render({ view, heading: false }));
 
-    // The shown space, with its tabs and agents beneath in tab order, so rows don't move as
-    // their state changes; next-agent keys follow that order, folded spaces' agents included.
-    const nested = { ...view, sort: { id: "grouped" }, byPriority: false, nested: true };
+    // Next-agent keys follow the list: pinned agents, then each space's agents in tab and
+    // pane order, so rows don't move as their state changes.
     const order = [];
     const all = agents();
     // Pinned agents go above every space, in the Agents tab's Pinned group.
@@ -66,37 +64,15 @@ export class Lists {
     const pins = pinned?.members.map((a) => a.address) ?? [];
     order.push(...pins);
     this.spaces.above = () => (pinned ? this.agents.groupRows(pinned, 0, view, t) : []);
-    const nest = (lines, row) => h_flex().children(lines.map((l) => Rail(l))).child(row.flex_1().min_w(0));
-    // A space's agents hang from its line; a main space's worktrees come after them,
-    // so its line carries on, and a worktree's own agents sit one step further in.
-    // Every tab shows: a tab with agents as its agents, any other as itself.
-    const shownTab = focused()?.tab;
-    const plain = (tab) => !all.some((a) => a.tab === tab.id);
-    this.spaces.under = ({ w, tree, kids }) => {
-      const items = w.tabs.flatMap((tab) =>
-        plain(tab)
-          ? tab.settled ? [] : [{ tab }]
-          : all.filter((a) => a.tab === tab.id && !pins.includes(a.address)).map((a) => ({ a })),
-      );
-      order.push(...items.filter((x) => x.a).map((x) => x.a.address));
-      if (!w.active) return [];
-      const before = tree ? [tree.startsWith("└") ? "" : "│"] : [];
-      return items.flatMap((x, i) => {
-        const last = i === items.length - 1 && !kids;
-        const [row, ...subs] = x.a
-          ? this.agents.agentWithSubs(x.a, i, nested, t)
-          : [this.agents.tabRow(w, x.tab, x.tab.id === shownTab, t)];
-        return [nest([...before, last ? "└" : "├"], row), ...subs.map((s) => nest([...before, last ? "" : "│"], s))];
-      });
-    };
-    // A folded space speaks up when an agent in it is working, finished, or needs you.
-    this.spaces.tail = (w) =>
-      !w.active && ["working", "done", "blocked"].includes(w.status)
-        ? this.agents.status(t, { status: w.status }, true)
-        : null;
-    // One row lit: a space whose focused agent or tab shows beneath it leaves it to that row.
-    this.spaces.quiet = (w) =>
-      all.some((a) => a.space === w.id && a.focused) || w.tabs.some((tab) => tab.id === shownTab && plain(tab));
+    // A project's spaces hang from its line. A space shows its tabs in the main area, not here.
+    this.spaces.rails = true;
+    for (const r of this.spaces.ordered()) {
+      if (!r.w) continue;
+      order.push(...all.filter((a) => a.space === r.w.id && !pins.includes(a.address)).map((a) => a.address));
+    }
+    // Each space shows its tabs at the right, the shown one too, since only one of its tabs is on screen.
+    const paneList = panes();
+    this.spaces.tail = (w) => this.agents.spaceTabs(w, all, paneList, t);
     const body = this.spaces.body(t, false);
     setAgentOrder(order);
     return root.child(body);

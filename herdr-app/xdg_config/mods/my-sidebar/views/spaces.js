@@ -1,5 +1,5 @@
-// The spaces list: right-aligned branches, nested worktrees and a PR status line.
-// Repository facts follow each space's first terminal.
+// The spaces list: machines, then projects (each repository) over their spaces, main
+// checkouts first. Repository facts follow each space's first terminal.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
@@ -15,6 +15,7 @@ import {
   watchFolder,
   window,
   layout,
+  checking,
 } from "herdr";
 import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
@@ -122,6 +123,36 @@ export class Spaces {
     const due = this.due(now, sp, ps);
     if (due.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
+    else this.syncOrder(sp, ps, now);
+  }
+
+  // Herdr's own order (space.next, space.select {index}, dragging) follows the tree:
+  // one space.move at a time, per machine, once every space there has known git.
+  // The tree keeps each project where its first space is, so a synced order is stable.
+  syncOrder(sp, ps, now) {
+    if (checking() || this.pressed !== null) return;
+    const order = sp.map((s) => s.id).join(" ");
+    // A move waits for Herdr to apply it; if nothing changed, try again later.
+    if (this.moved?.order === order && now - this.moved.at < 2000) return;
+    const known = (s) => {
+      const key = checkoutKey(s, ps);
+      return !JSON.parse(key)[1] || (key in this.git && !this.unsure.has(key));
+    };
+    const want = this.ordered()
+      .filter((r) => r.w)
+      .map((r) => r.w.id);
+    for (const m of new Set(sp.map((s) => s.machine ?? null))) {
+      if ((machines().find((k) => k.name === m)?.layout ?? "ready") !== "ready") continue;
+      const cur = sp.filter((s) => (s.machine ?? null) === m);
+      if (!cur.every(known)) continue;
+      const ids = new Set(cur.map((s) => s.id));
+      const next = want.filter((id) => ids.has(id));
+      const k = cur.findIndex((s, n) => s.id !== next[n]);
+      if (k < 0 || !next[k]) continue;
+      run("space.move", { id: next[k], index: sp.indexOf(cur[k]) + 1 });
+      this.moved = { order, at: now };
+      return;
+    }
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -312,7 +343,9 @@ export class Spaces {
     });
   }
 
-  // Spaces in order, each worktree space moved under its main checkout's.
+  // Tree order: each repository is a project row at the place of its first space, over
+  // its main checkouts and then its worktrees, each in Herdr's order. A space in no
+  // repository is a row of its own.
   ordered() {
     const sp = spaces();
     const ps = panes();
@@ -324,18 +357,21 @@ export class Spaces {
     const list = sp
       .map((w, i) => ({ w, i, g: this.git[checkoutKey(w, ps)] ?? null }))
       .filter((r) => this.shown.has(r.w.id));
-    const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
-    const nested = (r) => r.g?.linked && mains.has(r.g.repo);
+    const byRepo = new Map();
+    for (const r of list) if (r.g) byRepo.set(r.g.repo, [...(byRepo.get(r.g.repo) ?? []), r]);
     const out = [];
-    const placed = new Set(); // repos whose worktrees are listed (under the first of its spaces)
+    const placed = new Set();
     for (const r of list) {
-      if (nested(r)) continue;
-      const first = r.g && !r.g.linked && !placed.has(r.g.repo);
-      const kids = first ? list.filter((k) => nested(k) && k.g.repo === r.g.repo) : [];
-      out.push({ ...r, tree: null, kids: kids.length });
-      if (!first) continue;
+      if (!r.g) {
+        out.push({ ...r, tree: null });
+        continue;
+      }
+      if (placed.has(r.g.repo)) continue;
       placed.add(r.g.repo);
-      kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─" }));
+      const members = byRepo.get(r.g.repo);
+      const sorted = [...members.filter((k) => !k.g.linked), ...members.filter((k) => k.g.linked)];
+      out.push({ project: { name: r.g.name, machine: r.w.machine ?? null, members: sorted.map((k) => k.w) } });
+      sorted.forEach((k, n) => out.push({ ...k, tree: n === sorted.length - 1 ? "└─" : "├─" }));
     }
     return out;
   }
@@ -343,13 +379,13 @@ export class Spaces {
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
     const rows = this.ordered();
-    // `under`, set by the lists view, adds rows beneath a space: its agents.
-    const draw = (r) => (collapsed ? [this.compact(r, t)] : [this.row(r, t), ...(this.under?.(r) ?? [])]);
+    const machineOf = (r) => (r.w ?? r.project).machine ?? null;
+    const draw = (r) => {
+      if (r.project) return collapsed ? [] : [this.projectRow(r.project, t)];
+      return [collapsed ? this.compact(r, t) : this.row(r, t)];
+    };
     const remote = [
-      ...new Set([
-        ...rows.map((r) => r.w.machine).filter(Boolean),
-        ...this.machines.map((m) => m.name),
-      ]),
+      ...new Set([...rows.map(machineOf).filter(Boolean), ...this.machines.map((m) => m.name)]),
     ].sort();
     if (!remote.length) {
       return this.machineLoading(null) && !rows.length
@@ -359,13 +395,30 @@ export class Spaces {
     return [null, ...remote].flatMap((m) => {
       const head = this.machineHeader(m, t, collapsed);
       if (this.folded.has(m)) return [head];
-      const mine = rows.filter((r) => (r.w.machine ?? null) === m);
+      const mine = rows.filter((r) => machineOf(r) === m);
       if (mine.length) return [head, ...mine.flatMap(draw)];
       const placeholder = this.machineLoading(m)
         ? this.loadingRow(m, t, collapsed)
         : this.newSpaceRow(m, t, collapsed);
       return [head, placeholder];
     });
+  }
+
+  // A project's name over its spaces; a click shows its first space.
+  projectRow({ name, members }, t) {
+    const first = members[0];
+    return h_flex()
+      .id(`project-${first.id}`)
+      .h(30)
+      .flex_none()
+      .px(8)
+      .gap(9)
+      .items_center()
+      .rounded(8)
+      .hover((s) => s.bg(t.hover))
+      .on_click(() => run("space.select", { id: first.id }))
+      .child(this.avatar({ id: first.id, name }, t))
+      .child(div().min_w(0).truncate().tooltip(name).text_color(t.foreground).child(name));
   }
 
   machineLoading(m) {
@@ -603,8 +656,7 @@ export class Spaces {
   row({ w, i, g, tree }, t) {
     const status = this.checkoutStatus(w);
     const hasPRLine = Boolean(status?.error);
-    // One row is lit: under the lists view, the focused agent beneath takes it.
-    const lit = w.active && !this.quiet?.(w);
+    const lit = w.active;
     const row = v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -622,8 +674,8 @@ export class Spaces {
     if (this.pressed !== null && this.over === i && this.pressed !== i)
       row.child(this.dropLine(i, t));
     const dragged = this.withDragging(row, w, i);
-    // Nested under the lists view, a worktree hangs from its main space's line.
-    if (!(tree && this.under)) return dragged;
+    // In the lists view, a project's space hangs from the project's line.
+    if (!(tree && this.rails)) return dragged;
     return h_flex().child(Rail(tree.startsWith("└") ? "└" : "├", 14)).child(dragged.flex_1().min_w(0));
   }
 
@@ -666,18 +718,24 @@ export class Spaces {
       });
   }
 
+  // Under a project, a space called what the project is (an unnamed main checkout's
+  // default name, or one named so) goes by its branch. Other spaces keep their names.
+  label(w, g, tree) {
+    if (!tree || !g || w.name !== g.name) return w.name;
+    return g.branch && g.branch !== "(detached)" ? g.branch : w.name;
+  }
+
   rowTitle(w, g, tree, t) {
-    // `tail`, set by the lists view: a folded space's agent status.
+    // `tail`, set by the lists view: the space's tabs.
     const tail = this.tail?.(w);
+    const name = this.label(w, g, tree);
     return h_flex()
       .gap(9)
       .items_center()
-      .when(Boolean(tree), (el) => el.when(!this.under, (e) => e.pl(22)).child(Icon("branch", 13).text_color(t.dim)))
+      .when(Boolean(tree), (el) => el.when(!this.rails, (e) => e.pl(22)).child(Icon("branch", 13).text_color(t.dim)))
       .when(!tree, (el) => el.child(this.avatar(w, t)))
-      .child(
-        div().min_w(0).max_w(150).truncate().tooltip(w.name).text_color(t.foreground).child(w.name),
-      )
-      .child(this.branchName(g, w.name, t))
+      .child(div().min_w(0).max_w(150).truncate().tooltip(w.name).text_color(t.foreground).child(name))
+      .child(this.branchName(g, name, t))
       .child(this.gitTail(g, w.active, t, w))
       .when(Boolean(tail), (el) => el.child(tail));
   }

@@ -43,16 +43,20 @@ function lead(tab, all = panes()) {
   return mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0];
 }
 
-function title(tab, l) {
-  const prog = l?.program?.name;
-  const live = clean(l?.title);
-  const telling =
-    live &&
-    live !== prog &&
+// A live title that says more than a folder, a user@host or the program itself.
+function telling(live, program) {
+  return (
+    Boolean(live) &&
+    live !== program?.name &&
     !/^[~/]|^[A-Za-z]:\\/.test(live) &&
     !live.includes("@") &&
-    live.toLowerCase() !== l?.program?.key;
-  return tab.name === prog && telling ? live : tab.name;
+    live.toLowerCase() !== program?.key
+  );
+}
+
+function title(tab, l) {
+  const live = clean(l?.title);
+  return tab.name === l?.program?.name && telling(live, l?.program) ? live : tab.name;
 }
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
@@ -304,6 +308,62 @@ export class Agents {
           .child(k.name || k.template || k.program?.name || k.address),
       )
       .child(this.status(t, { status: st }, compact));
+  }
+
+  // A space's tabs at the right of its row in the lists view, in tab order: a tab with an agent as
+  // that agent (the most urgent one, when split), any other as the program in front of it. Past
+  // three, a count. `all` and `paneList`: one agents() and panes() read for every row.
+  spaceTabs(w, all, paneList, t) {
+    const items = w.tabs.flatMap((tab) => {
+      const mine = all.filter((a) => a.tab === tab.id);
+      if (mine.length) {
+        const a = mine.reduce((x, y) => ((RANK[y.status] ?? 0) > (RANK[x.status] ?? 0) ? y : x));
+        return [this.agentBadge(a, t)];
+      }
+      return tab.settled ? [] : [this.tabBadge(tab, lead(tab, paneList), t)];
+    });
+    if (!items.length) return null;
+    const more = items.length - 3;
+    return h_flex()
+      .flex_none()
+      .gap(5)
+      .items_center()
+      .children(items.slice(0, 3))
+      .when(more > 0, (el) => el.child(div().text_size(TEXT.caption).text_color(t.dim).child(`+${more}`)));
+  }
+
+  // An agent: its program, dim while idle and pulsing while working, with a corner dot in its
+  // status color (working, done, blocked).
+  agentBadge(a, t) {
+    const idle = a.status === "idle";
+    const pic = icon(a.program, 14, idle ? t.dim : t.foreground);
+    const badge = div()
+      .id(`space-agent-${a.address}`)
+      .tooltip(`${a.tab_name ? `${a.tab_name} · ` : ""}${a.program?.name ?? "Agent"} · ${a.status}`);
+    // Without an icon, the status mark the Agents tab draws.
+    if (!pic) return badge.child(this.status(t, a, true));
+    return badge
+      .relative()
+      .size(14)
+      .flex_none()
+      .when(idle, (el) => el.opacity(0.45))
+      .when(a.status === "working", (el) => el.loop("opacity", { from: 0.45, to: 1, period: 1200 }))
+      .child(pic)
+      .when(!idle && Boolean(t[a.status]), (el) =>
+        el.child(div().absolute().right(-2).bottom(-2).size(7).rounded(4).bg(t[a.status]).border(1).border_color(t.chrome)),
+      );
+  }
+
+  // A tab with no agent: the program in front (a shell, an editor), quiet like an idle agent.
+  tabBadge(tab, p, t) {
+    const program = p?.program ?? { name: "Program", icon: "icons/program.svg", tint: true };
+    return div()
+      .id(`space-tab-${tab.id}`)
+      .tooltip(`${tab.name} · ${program.name}`)
+      .size(14)
+      .flex_none()
+      .opacity(0.45)
+      .child(icon(program, 14, t.dim) ?? icon({ icon: "icons/program.svg", tint: true }, 14, t.dim));
   }
 
   // compact: a ! for blocked where a header already says "Needs you".
@@ -605,48 +665,6 @@ export class Agents {
       .child(this.status(t, a, view.byPriority && !this.pins.includes(a.address)));
   }
 
-  // A tab with no agent, under its space in the lists view: its program and its name.
-  tabRow(w, tab, lit, t) {
-    const l = lead(tab);
-    // The tab's title, as Herdr's tab bar shows it.
-    const name = tab.name;
-    const prog = l?.program?.name;
-    // A mod's pane runs no program, but the mod may publish an icon, as Better Tabs reads it.
-    const modIcon = shared("mod-icons")?.[panes().find((p) => p.tab === tab.id && p.mod)?.mod];
-    const pic =
-      icon(l?.program, 16, t.dim) ?? (modIcon ? svg(modIcon).size(16).flex_none().text_color(t.dim) : null);
-    return h_flex()
-      .id(`tab-${tab.id}`)
-      .px(8)
-      .h(30)
-      .flex_none()
-      .rounded(8)
-      .items_center()
-      .gap(9)
-      .when(lit, (el) => el.bg(t.selected))
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .on_click(() => {
-        run("space.select", { id: w.id });
-        run("tab.select", { id: tab.id });
-      })
-      .child(pic ?? div().w(16).flex_none())
-      .child(
-        h_flex()
-          .flex_1()
-          .min_w(0)
-          .gap(5)
-          .items_center()
-          .child(div().min_w(0).truncate().text_color(lit ? t.foreground : t.muted).child(name))
-          .when(Boolean(prog) && prog !== name, (el) => el.child(this.programName(prog, t))),
-      );
-  }
-
-  // The program, quietly after a row's name under its space.
-  programName(prog, t) {
-    return div().flex_1().min_w(0).truncate().text_size(TEXT.caption).text_color(t.dim).child(prog);
-  }
-
   // With sub-agents, clicking the icon folds them.
   agentIcon(a, pic, subs) {
     return div()
@@ -660,13 +678,11 @@ export class Agents {
       .child(pic);
   }
 
-  // The tab's title, then quietly its space; nested under its space's row, its program.
+  // The tab's title, then quietly its space.
   agentName(a, view, t) {
     const label = view.label(a);
-    const namesSpace = !view.nested;
     // A row is its tab's title, as Herdr's tab bar shows it; the icon says which agent.
     const name = a.tab_name || label;
-    const prog = a.program?.name;
     const idle = a.status === "idle" && !a.focused;
     return h_flex()
       .flex_1()
@@ -676,17 +692,15 @@ export class Agents {
       .child(
         div()
           .min_w(0)
-          .max_w(namesSpace ? 140 : 200)
+          .max_w(140)
           .truncate()
           .text_color(idle ? t.muted : t.foreground)
           .child(name),
       )
       // The space, quietly after the name.
-      .when(namesSpace && Boolean(a.space_name), (el) =>
+      .when(Boolean(a.space_name), (el) =>
         el.child(div().flex_1().min_w(0).truncate().text_size(TEXT.caption).text_color(t.dim).child(a.space_name)),
-      )
-      // Under its space, the program instead.
-      .when(view.nested && Boolean(prog) && prog !== name, (el) => el.child(this.programName(prog, t)));
+      );
   }
 
   // The fold chevron; folded, the count too, colored by the most urgent one.

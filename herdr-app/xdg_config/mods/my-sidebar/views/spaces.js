@@ -31,12 +31,10 @@ const rowHeight = ({ tree }) => (tree ? 28 : 30);
 // occasionally to catch edits and commits made outside Herdr.
 const GIT_FALLBACK_MS = 15000;
 // Preferences a person may change in the installed mod.json under `settings`.
-// `combined` is read by the lists view: tabs, or spaces above agents.
 // `repo_icons`: "all", "organizations" or "off" (see git/repo-icons.js).
 const DEFAULT_SETTINGS = {
   git: { retry_after: "15s" },
   pull_request_status: true,
-  combined: true,
   repo_icons: "all",
 };
 const REPO_ICON_MODES = new Set(["all", "organizations", "off"]);
@@ -120,7 +118,6 @@ export class Spaces {
     this.updateColors(sp);
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const ps = panes();
-    this.publishParents(sp, ps);
     const places = sp.map((s) => {
       const tabs = new Set((s.tabs ?? []).map((tab) => tab.id));
       const folder = spaceFolder(s, ps);
@@ -326,25 +323,6 @@ export class Spaces {
   }
 
   // ── Space navigation and worktree/machine grouping ────────────────────────
-
-  // Tells the agents block, a separate copy, which main space each space belongs
-  // to: the repository's open main checkout, else the repository's folder name.
-  publishParents(sp, ps) {
-    const known = sp.map((w) => ({ w, g: this.git[checkoutKey(w, ps)] })).filter((r) => r.g);
-    const parents = {};
-    for (const { w, g } of known) {
-      const main = known.find((r) => r.g.repo === g.repo && !r.g.linked);
-      const folder = JSON.parse(g.repo)[1]
-        .replace(/\/\.git\/?$/, "")
-        .split("/")
-        .pop();
-      parents[w.id] = { key: g.repo, label: main?.w.name || folder };
-    }
-    const text = JSON.stringify(parents);
-    if (text === this.parentsText) return;
-    this.parentsText = text;
-    setShared("my-sidebar.space-parents", parents);
-  }
 
   menu(w) {
     // A popup is as tall as its items; height is only the most.
@@ -875,7 +853,6 @@ export class Spaces {
         this.pressed = null;
         cx.notify();
       })
-      .children(this.above?.() ?? [])
       .children(this.grouped(t, collapsed));
   }
 }

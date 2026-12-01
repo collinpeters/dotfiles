@@ -89,6 +89,13 @@
           "description": "Colour spaces by their pull request's state, through the GitHub CLI. Turn off if you don't have gh.",
           "type": "boolean",
           "default": true
+        },
+        "repo_icons": {
+          "title": "Repository icons",
+          "description": "Show a GitHub repository's owner avatar (what GitHub shows beside its name) in place of the project's letter. Organizations only: skip personal repositories, which would all show the same picture; checked through the GitHub CLI. To use your own picture for a repository, put owner__repo.png (one GitHub repository) or repo.png (any repository of that name) in mods/my-sidebar/repo-icon-overrides/; that wins even when this is off.",
+          "enum": ["all", "organizations", "off"],
+          "x-labels": { "all": "All GitHub repositories", "organizations": "Organizations only", "off": "Off" },
+          "default": "all"
         }
       }
     }

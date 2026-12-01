@@ -1,6 +1,6 @@
 // The spaces list: machines, then projects (each repository) over their spaces, main
 // checkouts first. Repository facts follow each space's first terminal.
-import { div } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
   spaces,
@@ -19,6 +19,7 @@ import {
 } from "herdr";
 import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
+import { RepoIcons } from "../git/repo-icons.js";
 import { loadSettings, duration } from "../settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge, Rail } from "./ui.js";
@@ -31,7 +32,14 @@ const rowHeight = ({ tree }) => (tree ? 28 : 30);
 const GIT_FALLBACK_MS = 15000;
 // Preferences a person may change in the installed mod.json under `settings`.
 // `combined` is read by the lists view: tabs, or spaces above agents.
-const DEFAULT_SETTINGS = { git: { retry_after: "15s" }, pull_request_status: true, combined: true };
+// `repo_icons`: "all", "organizations" or "off" (see git/repo-icons.js).
+const DEFAULT_SETTINGS = {
+  git: { retry_after: "15s" },
+  pull_request_status: true,
+  combined: true,
+  repo_icons: "all",
+};
+const REPO_ICON_MODES = new Set(["all", "organizations", "off"]);
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -58,6 +66,7 @@ export class Spaces {
 
   init(_props, cx) {
     this.prObserver = new PRStatusObserver();
+    this.repoIcons = new RepoIcons();
     this.settings = DEFAULT_SETTINGS;
     this.applySettings(cx);
     // Repository caches are keyed by [machine, folder], so equal paths on
@@ -97,6 +106,10 @@ export class Spaces {
       const { settings, problems } = await loadSettings("my-sidebar", DEFAULT_SETTINGS);
       this.settings = settings;
       for (const problem of problems) console.warn(`my-sidebar mod.json settings: ${problem}`);
+      if (!REPO_ICON_MODES.has(settings.repo_icons)) {
+        console.warn(`my-sidebar mod.json settings: repo_icons must be one of ${[...REPO_ICON_MODES].join(", ")}`);
+        settings.repo_icons = DEFAULT_SETTINGS.repo_icons;
+      }
       cx.notify();
     });
   }
@@ -284,6 +297,7 @@ export class Spaces {
     try {
       const info = await readCheckout(cwd, on);
       this.git[key] = info;
+      if (info) this.repoIcons.resolve(info.repo, info.name, cwd, on, this.settings.repo_icons, cx);
       if (info && !on) this.watch(JSON.parse(info.repo)[1], cx);
     } catch {
       this.git[key] ??= null;
@@ -370,7 +384,9 @@ export class Spaces {
       placed.add(r.g.repo);
       const members = byRepo.get(r.g.repo);
       const sorted = [...members.filter((k) => !k.g.linked), ...members.filter((k) => k.g.linked)];
-      out.push({ project: { name: r.g.name, machine: r.w.machine ?? null, members: sorted.map((k) => k.w) } });
+      out.push({
+        project: { name: r.g.name, repo: r.g.repo, machine: r.w.machine ?? null, members: sorted.map((k) => k.w) },
+      });
       sorted.forEach((k, n) => out.push({ ...k, tree: n === sorted.length - 1 ? "└─" : "├─" }));
     }
     return out;
@@ -405,7 +421,7 @@ export class Spaces {
   }
 
   // A project's name over its spaces; a click shows its first space.
-  projectRow({ name, members }, t) {
+  projectRow({ name, repo, members }, t) {
     const first = members[0];
     return h_flex()
       .id(`project-${first.id}`)
@@ -417,7 +433,7 @@ export class Spaces {
       .rounded(8)
       .hover((s) => s.bg(t.hover))
       .on_click(() => run("space.select", { id: first.id }))
-      .child(this.avatar({ id: first.id, name }, t))
+      .child(this.avatar({ id: first.id, name }, t, this.repoIcons.path(repo, this.settings.repo_icons)))
       .child(div().min_w(0).truncate().tooltip(name).text_color(t.foreground).child(name));
   }
 
@@ -742,7 +758,9 @@ export class Spaces {
       .when(Boolean(tail), (el) => el.child(tail));
   }
 
-  avatar(w, t) {
+  // `picture`: the repository's GitHub avatar, once downloaded; else a colored letter.
+  avatar(w, t, picture = null) {
+    if (picture) return image(picture).size(18).flex_none().rounded(5);
     const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (AVATAR_COLORS[color] ?? t[color]);
     return h_flex()

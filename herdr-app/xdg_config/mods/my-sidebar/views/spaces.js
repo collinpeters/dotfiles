@@ -526,8 +526,9 @@ export class Spaces {
   branchName(g, name, t) {
     const branch = g?.branch === "(detached)" ? "detached" : (g?.branch ?? "detached");
     const shown = g && !USUAL_BRANCHES.has(branch) && branch !== name;
+    // Its natural width, shrinking with the name when the row is tight; a spacer after both
+    // keeps the row's right end at the right.
     return div()
-      .flex_1()
       .min_w(0)
       .truncate()
       .text_size(TEXT.caption)
@@ -734,8 +735,9 @@ export class Spaces {
       .items_center()
       .when(Boolean(tree), (el) => el.when(!this.rails, (e) => e.pl(22)).child(Icon("branch", 13).text_color(t.dim)))
       .when(!tree, (el) => el.child(this.avatar(w, t)))
-      .child(div().min_w(0).max_w(150).truncate().tooltip(w.name).text_color(t.foreground).child(name))
+      .child(div().min_w(0).truncate().tooltip(w.name).text_color(t.foreground).child(name))
       .child(this.branchName(g, name, t))
+      .child(div().flex_1())
       .child(this.gitTail(g, w.active, t, w))
       .when(Boolean(tail), (el) => el.child(tail));
   }

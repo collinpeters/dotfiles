@@ -37,6 +37,9 @@ const DEFAULT_SETTINGS = {
   pull_request_status: true,
   repo_icons: "all",
 };
+// prAppearance given color names, not colors: the space switcher, another mod, picks them
+// from its own theme.
+const TONES = new Proxy({}, { get: (_, name) => name });
 const REPO_ICON_MODES = new Set(["all", "organizations", "off"]);
 
 // What a stored color name looks like on an avatar (the same in every mod
@@ -118,6 +121,7 @@ export class Spaces {
     this.updateColors(sp);
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const ps = panes();
+    this.publishSpaces(sp, ps, now);
     const places = sp.map((s) => {
       const tabs = new Set((s.tabs ?? []).map((tab) => tab.id));
       const folder = spaceFolder(s, ps);
@@ -546,8 +550,7 @@ export class Spaces {
 
   // The branch and PR must describe the same checkout: the space's first
   // terminal, matching Herdr's space naming and worktree grouping semantics.
-  checkoutStatus(w) {
-    const ps = panes();
+  checkoutStatus(w, ps = panes()) {
     const folder = spaceFolder(w, ps);
     const tabs = new Set((w.tabs ?? []).map((tab) => tab.id));
     const branch =
@@ -557,8 +560,8 @@ export class Spaces {
     return status?.branch === branch ? status : null;
   }
 
-  checkoutPRs(w) {
-    return this.checkoutStatus(w)?.prs ?? [];
+  checkoutPRs(w, ps = panes()) {
+    return this.checkoutStatus(w, ps)?.prs ?? [];
   }
 
   // Keep ordinary clicks available to the enclosing space row. Modified link
@@ -790,6 +793,37 @@ export class Spaces {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
+  }
+
+  // Tells the space switcher, a separate mod, what this list knows about each space: its
+  // repository, the repository's picture and its checkout's pull request. Done during data
+  // synchronization, never render. At most once a second: it reads every space.
+  publishSpaces(sp, ps, now) {
+    if (now - (this.published ?? 0) < 1000) return;
+    this.published = now;
+    const info = {};
+    for (const w of sp) {
+      const g = this.git[checkoutKey(w, ps)];
+      const pr = this.settings.pull_request_status ? this.checkoutPRs(w, ps)[0] : null;
+      if (!g && !pr) continue;
+      const look = pr && prAppearance(pr, TONES);
+      info[w.id] = {
+        repo: g?.name ?? null,
+        icon: g ? this.repoIcons.path(g.repo, this.settings.repo_icons) : null,
+        pr: pr && {
+          number: pr.number,
+          repository: pr.repository,
+          icon: look.icon,
+          tone: look.color,
+          label: look.label,
+          ready: Boolean(look.ready),
+        },
+      };
+    }
+    const text = JSON.stringify(info);
+    if (text === this.spacesText) return;
+    this.spacesText = text;
+    setShared("my-sidebar.spaces", info);
   }
 
   collapsed() {

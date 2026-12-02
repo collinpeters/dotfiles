@@ -1,13 +1,19 @@
-// Jump back to the previously shown space (old herdr's third774.last-workspace).
-// A layout puts one copy of this mod in an empty floating block (see the `last-space`
-// entry under `floating` in my-main.json and my-main-sidebar.json). That copy re-renders
-// whenever focus changes, remembers the space shown before the current one, and handles
-// `last-space.toggle`. Add the same block to any other layout that should have it. An
-// overlay copy (an old kept window, mod.open) closes itself: two listeners would cancel out.
+// Tracks which space was shown when, from an empty floating block in the layouts (see the
+// `last-space` entry under `floating` in my-main.json and my-main-sidebar.json). That
+// copy re-renders whenever focus changes and keeps the spaces in order of when they were
+// shown in shared state (`last-space.recent`, newest first). `last-space.toggle` jumps to
+// the first of them still open other than the current one, which is also the first row of
+// the space-switcher when no agent is waiting on you. Add the same block to any other layout that
+// should have it. An overlay copy (an old kept window, mod.open) closes itself: two
+// listeners would cancel out.
 import { View, div } from "gpui-kit";
 import { focused, spaces, shared, setShared, nextCommand, run, props, closeOverlay } from "herdr";
 
-const PREV = "last-space.prev";
+const RECENT = "last-space.recent";
+const RECENT_LIMIT = 100;
+
+// `id` first, the rest as they were.
+const shown = (id) => setShared(RECENT, [id, ...(shared(RECENT) ?? []).filter((x) => x !== id)].slice(0, RECENT_LIMIT));
 
 export default class LastSpace extends View {
   init(_props, cx) {
@@ -17,11 +23,14 @@ export default class LastSpace extends View {
       return;
     }
     this.current = focused()?.space ?? null;
+    if (this.current && shared(RECENT)?.[0] !== this.current) shown(this.current);
     cx.spawn(async () => {
       for (;;) {
         if ((await nextCommand()) !== "toggle") continue;
-        const prev = shared(PREV);
-        if (prev && prev !== focused()?.space && spaces().some((s) => s.id === prev)) run("space.select", { id: prev });
+        const open = new Set(spaces().map((s) => s.id));
+        const here = focused()?.space;
+        const back = (shared(RECENT) ?? []).find((id) => id !== here && open.has(id));
+        if (back) run("space.select", { id: back });
       }
     });
   }
@@ -29,8 +38,8 @@ export default class LastSpace extends View {
   render() {
     const space = focused()?.space ?? null;
     if (space && space !== this.current) {
-      if (this.current) setShared(PREV, this.current);
       this.current = space;
+      shown(space);
     }
     return div();
   }

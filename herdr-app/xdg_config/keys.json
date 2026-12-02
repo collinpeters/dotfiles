@@ -63,7 +63,7 @@
     "ctrl-~": "agent.prev",
     "ctrl-h": "pane.go:left",
     "ctrl-j": "pane.go:down",
-    "ctrl-k": "pane.go:up",
+    "ctrl-k": "mod.open:space-switcher",
     "ctrl-l": "pane.go:right",
     "ctrl-a ?": "app.help",
     "ctrl-a shift-/": "app.help",

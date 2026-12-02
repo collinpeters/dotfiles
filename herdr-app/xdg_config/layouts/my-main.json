@@ -184,5 +184,15 @@
   "traffic_lights": [
     12,
     16
+  ],
+  "floating": [
+    {
+      "id": "last-space",
+      "content": {
+        "mod": "last-space"
+      },
+      "edge": "left",
+      "align": "start"
+    }
   ]
 }

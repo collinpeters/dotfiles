@@ -1,19 +1,19 @@
 // Jump back to the previously shown space (old herdr's third774.last-workspace).
-// `mod.open last-space` installs a kept, empty overlay window (it reopens on
-// every start). That copy re-renders whenever focus changes, remembers the
-// space shown before the current one, and handles `last-space.toggle`.
+// A layout puts one copy of this mod in an empty floating block (see the `last-space`
+// entry under `floating` in my-main.json and my-main-sidebar.json). That copy re-renders
+// whenever focus changes, remembers the space shown before the current one, and handles
+// `last-space.toggle`. Add the same block to any other layout that should have it. An
+// overlay copy (an old kept window, mod.open) closes itself: two listeners would cancel out.
 import { View, div } from "gpui-kit";
-import { focused, spaces, shared, setShared, nextCommand, run, props, openOverlay, closeOverlay } from "herdr";
+import { focused, spaces, shared, setShared, nextCommand, run, props, closeOverlay } from "herdr";
 
 const PREV = "last-space.prev";
 
 export default class LastSpace extends View {
   init(_props, cx) {
-    if (!props()?.tracker) {
-      // Launched by mod.open: install the tracker window, then close this popup.
-      openOverlay({ mod: "last-space", props: { tracker: true }, kind: "window", key: "last-space", keep: true, frame: "none" });
-      const own = props()?.overlay;
-      if (own) closeOverlay(own);
+    const own = props()?.overlay;
+    if (own) {
+      closeOverlay(own);
       return;
     }
     this.current = focused()?.space ?? null;
@@ -28,7 +28,7 @@ export default class LastSpace extends View {
 
   render() {
     const space = focused()?.space ?? null;
-    if (props()?.tracker && space && space !== this.current) {
+    if (space && space !== this.current) {
       if (this.current) setShared(PREV, this.current);
       this.current = space;
     }

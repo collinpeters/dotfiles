@@ -1,12 +1,14 @@
 // ctrl-a ctrl-g: pick a branch of the focused pane's repo (or type a new name),
 // then run scripts/herdr-wtp in a terminal dialog: `wtp add` with its .wtp.yml
 // hooks (live output, no time limit; wtp gives hooks /dev/null as stdin, so they
-// can't prompt), then the worktree's space.
+// can't prompt), then the worktree's space. A branch that already has a checkout
+// skips the dialog and opens its space here: that script run would finish (and
+// its --rm terminal be gone) before the dialog attaches to it.
 // A remote space's repo is read on its machine (exec's `on`); the dialog terminal
 // stays here and runs wtp there (herdr-wtp --on).
 // This popup closes before the terminal dialog opens: closing it hands the
 // keyboard back to whatever had it, which would otherwise take it from the dialog.
-import { exec, hc, appHome, focused, spaces, notify, openOverlay } from "herdr";
+import { exec, hc, appHome, focused, spaces, notify, openOverlay, run } from "herdr";
 import { FuzzyPick } from "./pick.js"; // same file as ../sessionizer/pick.js
 
 const lines = (r) => (r?.stdout ?? "").split("\n").filter(Boolean);
@@ -16,6 +18,7 @@ export default class Wtp extends FuzzyPick {
     this.setup(cx, { title: "Worktree", placeholder: "Branch to open, or a new branch name…" });
     this.branches = [];
     this.worktrees = new Map();
+    this.checkouts = new Map();
     this.repo = null;
     this.on = null; // the focused space's machine, null for this computer
     this.message = "Loading branches…";
@@ -41,11 +44,12 @@ export default class Wtp extends FuzzyPick {
         .filter((n) => !n.endsWith("/HEAD"))
         .map((n) => n.replace(/^origin\//, ""));
       this.branches = [...new Set(names)].sort();
-      // Linked worktrees on a branch: branch → folder (the first entry is the main checkout).
-      const linked = (list?.stdout ?? "").trim().split("\n\n").slice(1);
-      this.worktrees = new Map(linked
-        .map((b) => [b.match(/^branch refs\/heads\/(.+)$/m)?.[1], b.match(/^worktree (.+)$/m)?.[1]])
-        .filter(([branch, path]) => branch && path));
+      // Checkouts on a branch: branch → folder. The first entry is the main checkout;
+      // worktrees (for row labels) are the linked ones after it.
+      const checkouts = (list?.stdout ?? "").trim().split("\n\n")
+        .map((b) => [b.match(/^branch refs\/heads\/(.+)$/m)?.[1], b.match(/^worktree (.+)$/m)?.[1]]);
+      this.checkouts = new Map(checkouts.filter(([branch, path]) => branch && path));
+      this.worktrees = new Map(checkouts.slice(1).filter(([branch, path]) => branch && path));
       this.message = this.branches.length ? null : "No branches";
       cx.notify();
     });
@@ -76,6 +80,8 @@ export default class Wtp extends FuzzyPick {
 
   choose(r, cx) {
     if (!this.repo) return;
+    const path = r.create ? null : this.checkouts.get(r.branch);
+    if (path) return this.openSpace(path);
     this.message = `Starting wtp for ${r.branch}…`;
     cx.notify();
     cx.spawn(async () => {
@@ -99,5 +105,15 @@ export default class Wtp extends FuzzyPick {
         });
       }
     });
+  }
+
+  // As herdr-wtp ends: show the checkout's space on its machine, or create it
+  // (name = folder name, dots made underscores).
+  openSpace(path) {
+    this.close();
+    const name = path.split("/").pop().replaceAll(".", "_");
+    const space = spaces().find((s) => (s.machine ?? null) === this.on && s.name === name);
+    if (space) run("space.select", { id: space.id });
+    else run("space.new", { name, folder: path, machine: this.on ?? "" });
   }
 }

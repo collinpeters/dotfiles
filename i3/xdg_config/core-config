@@ -60,7 +60,7 @@ bindsym $mod+Shift+space floating toggle
 bindsym $mod+a focus parent
 
 # open a new browser
-bindsym $mod+b exec x-www-browser
+bindsym $mod+b exec gtk-launch "$(xdg-settings get default-web-browser)"
 
 # reload the configuration file
 bindsym $mod+Shift+c reload

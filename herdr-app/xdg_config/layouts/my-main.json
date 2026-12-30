@@ -1,6 +1,7 @@
 {
   "id": "root",
   "toast": "my-toast",
+  "link_handlers": ["markdown-viewer"],
   "cloned_from": {
     "name": "main",
     "version": "0.1.13"

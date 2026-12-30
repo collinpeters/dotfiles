@@ -8,6 +8,7 @@
 // - As a pane (props: { file, on }): the file rendered, reloaded when it changes, with
 //   Source/Preview, links to other .md files followed in place (Back), web links in the
 //   browser.
+// link.js opens the pane from a ctrl/cmd-click on a Markdown path in a terminal.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Editor, EditorState, TextView, ScrollHandle } from "gpui-base";
 import { focused, panes, hc, exec, run, theme, settings, props, closeOverlay, home, appHome, readTextFile, watchFolder, nextCommand, window } from "herdr";
@@ -168,7 +169,8 @@ class Viewer {
     pruneOld();
     this.load(cx);
     this.listen(cx);
-    cx.timer.every(on ? 3000 : 15000, (cx) => this.reload(cx)); // a remote file can't be watched; a local one is, this is the backstop
+    let ticks = 0; // a remote file can't be watched; a local one is, and every fifth tick is its backstop
+    cx.timer.every(3000, (cx) => { if (this.on || ++ticks % 5 === 0) this.reload(cx); });
     cx.timer.every(500, (cx) => this.holdHeight(cx));
   }
 
@@ -182,8 +184,8 @@ class Viewer {
     if (height > this.held) { this.held = height; cx.notify(); }
   }
 
-  // open.sh (the Markdown Router on macOS, while Herdr is in front) asks a viewer that's showing to
-  // take the file: it writes data/markdown-viewer/request.json and runs `markdown-viewer.show`.
+  // link.js, and open.sh (the Markdown Router, while Herdr is in front), ask a viewer that's showing
+  // to take a file: they write data/markdown-viewer/request.json and run `markdown-viewer.show`.
   // The one that takes it answers in data/markdown-viewer/ack; with no answer, open.sh splits a new one.
   listen(cx) {
     cx.spawn(async (cx) => {
@@ -199,11 +201,19 @@ class Viewer {
           if (!req?.file || req.id === this.answered) continue;
           this.answered = req.id;
           await fs.writeFile(`${folder}/ack`, req.id);
-          if (req.file !== this.file) { this.history.push(this.file); this.file = req.file; this.on = null; this.load(cx); }
+          this.go(req.file, req.on ?? null, cx);
           cx.notify();
         } catch {}
       }
     });
+  }
+
+  // Shows another file, maybe on another machine; Back returns to this one.
+  go(file, on, cx) {
+    if (file === this.file && on === this.on) return;
+    this.history.push({ file: this.file, on: this.on });
+    this.file = file; this.on = on;
+    this.load(cx);
   }
 
   load(cx) {
@@ -390,13 +400,13 @@ class Viewer {
     else if (!path.startsWith("/")) path = `${dir(this.file)}/${path}`;
     path = path.split("/").reduce((acc, part) => part === ".." ? acc.slice(0, -1) : part === "." || part === "" ? acc : [...acc, part], []).join("/");
     path = "/" + path;
-    if (/\.(md|markdown|mdx)$/i.test(path)) { this.history.push(this.file); this.file = path; this.load(cx); cx.notify(); }
+    if (/\.(md|markdown|mdx)$/i.test(path)) { this.go(path, this.on, cx); cx.notify(); }
     else if (!this.on) reveal(path);
   }
 
   back(cx) {
     const prev = this.history.pop();
-    if (prev) { this.file = prev; this.load(cx); cx.notify(); }
+    if (prev) { this.file = prev.file; this.on = prev.on; this.load(cx); cx.notify(); }
   }
 
   render(cx) {
